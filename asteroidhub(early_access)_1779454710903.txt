@@ -1,0 +1,942 @@
+-- ☄️ ASTEROID HUB FINAL (LOADER BUILD)
+
+repeat task.wait() until game:IsLoaded()
+
+-------------------------------------------------
+-- LOAD UI
+-------------------------------------------------
+
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Window = Rayfield:CreateWindow({
+Name = "Asteroid Hub ☄️",
+LoadingTitle = "Asteroid Hub",
+LoadingSubtitle = "Combat Enhancement Suite",
+ConfigurationSaving = {Enabled = false}
+})
+
+-------------------------------------------------
+-- SERVICES
+-------------------------------------------------
+
+local rs = game:GetService("ReplicatedStorage")
+local players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local lplr = players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+-------------------------------------------------
+-- MODULES
+-------------------------------------------------
+
+local enums = require(rs.Modules.EnumLibrary)
+local fighter = require(lplr.PlayerScripts.Controllers.FighterController)
+local Items = require(rs.Modules.ItemLibrary).Items
+
+-------------------------------------------------
+-- TABS
+-------------------------------------------------
+
+local CombatTab = Window:CreateTab("☄️ Combat")
+local TPacksTab = Window:CreateTab("🛰️ TP Packs")
+local ControlsTab = Window:CreateTab("🎮 Controls")
+local InfoTab = Window:CreateTab("📘 Info")
+
+-------------------------------------------------
+-- SETTINGS
+-------------------------------------------------
+
+local Settings = {
+
+Aim=false,
+RapidFire=false,
+VisibilityCheck=false,
+
+AutoCombo=false,
+TeleportUnder=false,
+
+TeleportFront=false,
+TeleportBehind=false,
+TeleportAbove=false,
+TeleportLeft=false,
+TeleportRight=false,
+TeleportOrbit=false,
+
+OrbitSpeed=3,
+OrbitRadius=6,
+
+FrontDistance=3,
+BehindDistance=3,
+SideDistance=3,
+AboveDistance=8,
+
+ComboSpeed=0.12,
+UnderDistance=6,
+
+FOV=150,
+
+Ragebot=false,
+RagebotInterval=0.01,
+FakePos=false,
+FakePosOffset=50,
+
+Underground=false,
+UndergroundOffset=50,
+
+AntiAim=false,
+AntiAimMode="Spin",
+AntiAimSpeed=20,
+
+VoidSpam=false,
+
+HideChar=false,
+HideInterval=0.1
+
+}
+
+-------------------------------------------------
+-- TEAM CHECK
+-------------------------------------------------
+
+local function sameTeam(p)
+
+if lplr.Team and p.Team and lplr.Team == p.Team then
+return true
+end
+
+local my=lplr:GetAttribute("TeamID")
+local th=p:GetAttribute("TeamID")
+
+return my and th and my==th
+
+end
+
+-------------------------------------------------
+-- VALID PLAYER
+-------------------------------------------------
+
+local function validPlayer(p)
+
+if p==lplr then return false end
+if sameTeam(p) then return false end
+
+local char=p.Character
+if not char then return false end
+
+local hum=char:FindFirstChildOfClass("Humanoid")
+local head=char:FindFirstChild("Head")
+
+if not hum or hum.Health<=0 then return false end
+if not head then return false end
+
+return true
+
+end
+
+-------------------------------------------------
+-- TARGET SYSTEM
+-------------------------------------------------
+
+local function getTarget()
+
+local char=lplr.Character
+if not char then return end
+
+local root=char:FindFirstChild("HumanoidRootPart")
+if not root then return end
+
+local best,dist=nil,math.huge
+
+for _,p in ipairs(players:GetPlayers()) do
+
+if validPlayer(p) then
+
+local head=p.Character:FindFirstChild("Head")
+
+if head then
+
+local d=(root.Position-head.Position).Magnitude
+
+if d<dist and d<=Settings.FOV then
+dist=d
+best=head
+end
+
+end
+end
+end
+
+return best
+
+end
+
+-------------------------------------------------
+-- VISIBILITY CHECK
+-------------------------------------------------
+
+local params=RaycastParams.new()
+params.FilterType=Enum.RaycastFilterType.Exclude
+params.IgnoreWater=true
+
+local function visible(t)
+
+params.FilterDescendantsInstances={lplr.Character}
+
+local r=workspace:Raycast(
+camera.CFrame.Position,
+t.Position-camera.CFrame.Position,
+params
+)
+
+if not r or not r.Instance then return false end
+
+return r.Instance:IsDescendantOf(t.Parent)
+
+end
+
+-------------------------------------------------
+-- AIM DATA BUILDER (PREDICTIVE)
+-------------------------------------------------
+
+local function buildData(pos,target)
+
+local predicted=target.Position+(target.AssemblyLinearVelocity*0.04)
+
+local look=CFrame.lookAt(pos,predicted)
+
+local x,y,z=look:ToOrientation()
+
+local e={
+
+[utf8.char(0)]=pos.X,
+[utf8.char(1)]=pos.Y,
+[utf8.char(2)]=pos.Z,
+[utf8.char(3)]=x,
+[utf8.char(4)]=y,
+[utf8.char(5)]=z
+
+}
+
+return{
+
+[utf8.char(1)]={
+
+[utf8.char(0)]=e,
+[utf8.char(1)]=e,
+[utf8.char(2)]=target
+
+}
+
+}
+
+end
+
+-------------------------------------------------
+-- COMBAT TAB UI
+-------------------------------------------------
+
+CombatTab:CreateToggle({Name="Enable Aim",Callback=function(v)Settings.Aim=v end})
+CombatTab:CreateToggle({Name="Rapid Fire",Callback=function(v)Settings.RapidFire=v end})
+CombatTab:CreateToggle({Name="Visibility Check",Callback=function(v)Settings.VisibilityCheck=v end})
+CombatTab:CreateToggle({Name="Auto Kill Combo",Callback=function(v)Settings.AutoCombo=v end})
+CombatTab:CreateToggle({Name="Teleport Under Enemy",Callback=function(v)Settings.TeleportUnder=v end})
+
+CombatTab:CreateSlider({
+
+Name="Combo Speed",
+Range={0.05,0.5},
+Increment=0.05,
+CurrentValue=0.12,
+
+Callback=function(v)
+Settings.ComboSpeed=v
+end
+
+})
+
+CombatTab:CreateSlider({
+
+Name="Target FOV (Distance)",
+Range={50,500},
+Increment=10,
+CurrentValue=150,
+
+Callback=function(v)
+Settings.FOV=v
+end
+
+})
+
+-------------------------------------------------
+-- RAGEBOT UI
+-------------------------------------------------
+
+CombatTab:CreateSection("Ragebot")
+
+CombatTab:CreateToggle({Name="Ragebot",Callback=function(v)Settings.Ragebot=v end})
+
+CombatTab:CreateSlider({
+
+Name="Attack Speed",
+Range={0.01,1},
+Increment=0.01,
+CurrentValue=0.01,
+
+Callback=function(v)
+Settings.RagebotInterval=v
+end
+
+})
+
+CombatTab:CreateToggle({Name="Fake Position (Per Shot)",Callback=function(v)Settings.FakePos=v end})
+
+CombatTab:CreateSlider({
+
+Name="Fake Pos Offset",
+Range={10,500},
+Increment=10,
+CurrentValue=50,
+
+Callback=function(v)
+Settings.FakePosOffset=v
+end
+
+})
+
+CombatTab:CreateToggle({Name="Underground (Persistent)",Callback=function(v)Settings.Underground=v end})
+
+CombatTab:CreateSlider({
+
+Name="Underground Offset",
+Range={10,500},
+Increment=10,
+CurrentValue=50,
+
+Callback=function(v)
+Settings.UndergroundOffset=v
+end
+
+})
+
+-------------------------------------------------
+-- ANTI-AIM UI
+-------------------------------------------------
+
+CombatTab:CreateSection("Anti-Aim")
+
+CombatTab:CreateToggle({Name="Anti-Aim",Callback=function(v)Settings.AntiAim=v end})
+
+CombatTab:CreateDropdown({
+
+Name="Anti-Aim Mode",
+Options={"Spin","Jitter","Static"},
+CurrentOption={"Spin"},
+
+Callback=function(option)
+Settings.AntiAimMode=option[1]
+end
+
+})
+
+CombatTab:CreateSlider({
+
+Name="Anti-Aim Speed",
+Range={1,50},
+Increment=1,
+CurrentValue=20,
+
+Callback=function(v)
+Settings.AntiAimSpeed=v
+end
+
+})
+
+-------------------------------------------------
+-- VOID SPAM UI
+-------------------------------------------------
+
+CombatTab:CreateSection("Void Spam")
+
+CombatTab:CreateToggle({Name="Void Spam",Callback=function(v)Settings.VoidSpam=v end})
+
+-------------------------------------------------
+-- HIDE UI
+-------------------------------------------------
+
+CombatTab:CreateSection("Hide")
+
+CombatTab:CreateToggle({Name="Hide Character",Callback=function(v)
+
+Settings.HideChar=v
+
+-- restore full visibility when toggled off
+if not v then
+local char=lplr.Character
+if char then
+for _,part in ipairs(char:GetDescendants()) do
+if part:IsA("BasePart") or part:IsA("Decal") then
+part.LocalTransparencyModifier=0
+end
+end
+end
+end
+
+end})
+
+CombatTab:CreateSlider({
+
+Name="Hide Speed",
+Range={0.001,1},
+Increment=0.001,
+CurrentValue=0.1,
+
+Callback=function(v)
+Settings.HideInterval=v
+end
+
+})
+
+-------------------------------------------------
+-- TP PACKS TAB
+-------------------------------------------------
+
+TPacksTab:CreateToggle({Name="Teleport Front",Callback=function(v)Settings.TeleportFront=v end})
+TPacksTab:CreateToggle({Name="Teleport Behind",Callback=function(v)Settings.TeleportBehind=v end})
+TPacksTab:CreateToggle({Name="Teleport Above",Callback=function(v)Settings.TeleportAbove=v end})
+TPacksTab:CreateToggle({Name="Teleport Left",Callback=function(v)Settings.TeleportLeft=v end})
+TPacksTab:CreateToggle({Name="Teleport Right",Callback=function(v)Settings.TeleportRight=v end})
+TPacksTab:CreateToggle({Name="Orbit Enemy",Callback=function(v)Settings.TeleportOrbit=v end})
+
+-------------------------------------------------
+-- ORBIT ENGINE
+-------------------------------------------------
+
+local orbitTick=0
+
+RunService.RenderStepped:Connect(function()
+
+if not (Settings.TeleportOrbit or Settings.TeleportFront or Settings.TeleportBehind
+or Settings.TeleportAbove or Settings.TeleportLeft or Settings.TeleportRight) then
+return
+end
+
+local char=lplr.Character
+if not char then return end
+
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if not hrp then return end
+
+local target=getTarget()
+if not target then return end
+
+local enemyHRP=target.Parent:FindFirstChild("HumanoidRootPart")
+if not enemyHRP then return end
+
+if Settings.TeleportOrbit then
+
+orbitTick+=Settings.OrbitSpeed*.05
+
+local x=math.cos(orbitTick)*Settings.OrbitRadius
+local z=math.sin(orbitTick)*Settings.OrbitRadius
+
+local pos=enemyHRP.Position+Vector3.new(x,2,z)
+
+hrp.CFrame=CFrame.new(pos,enemyHRP.Position)
+
+elseif Settings.TeleportFront then
+
+hrp.CFrame=enemyHRP.CFrame*CFrame.new(0,0,-Settings.FrontDistance)
+
+elseif Settings.TeleportBehind then
+
+hrp.CFrame=enemyHRP.CFrame*CFrame.new(0,0,Settings.BehindDistance)
+
+elseif Settings.TeleportAbove then
+
+hrp.CFrame=enemyHRP.CFrame*CFrame.new(0,Settings.AboveDistance,0)
+
+elseif Settings.TeleportLeft then
+
+hrp.CFrame=enemyHRP.CFrame*CFrame.new(-Settings.SideDistance,0,0)
+
+elseif Settings.TeleportRight then
+
+hrp.CFrame=enemyHRP.CFrame*CFrame.new(Settings.SideDistance,0,0)
+
+end
+
+end)
+
+-------------------------------------------------
+-- AUTO COMBO LOOP
+-------------------------------------------------
+
+local comboIndex=1
+local lastSwitch=0
+
+RunService.RenderStepped:Connect(function()
+
+if not Settings.AutoCombo then return end
+
+local char=lplr.Character
+if not char then return end
+
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if not hrp then return end
+
+local target=getTarget()
+if not target then return end
+
+local enemyHRP=target.Parent:FindFirstChild("HumanoidRootPart")
+if not enemyHRP then return end
+
+if tick()-lastSwitch>Settings.ComboSpeed then
+comboIndex=comboIndex%5+1
+lastSwitch=tick()
+end
+
+local positions={
+
+enemyHRP.CFrame*CFrame.new(0,3,Settings.BehindDistance),
+enemyHRP.CFrame*CFrame.new(0,2,-Settings.FrontDistance),
+enemyHRP.CFrame*CFrame.new(0,-Settings.UnderDistance,Settings.BehindDistance),
+enemyHRP.CFrame*CFrame.new(0,-Settings.UnderDistance,-Settings.FrontDistance),
+enemyHRP.CFrame*CFrame.new(0,Settings.AboveDistance,0)
+
+}
+
+local pos=positions[comboIndex]
+
+hrp.CFrame=CFrame.new(pos.Position,enemyHRP.Position)
+
+end)
+
+-------------------------------------------------
+-- TELEPORT UNDER LOOP
+-------------------------------------------------
+
+RunService.Heartbeat:Connect(function()
+
+if not Settings.TeleportUnder or Settings.AutoCombo then return end
+
+local char=lplr.Character
+if not char then return end
+
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if not hrp then return end
+
+local target=getTarget()
+if not target then return end
+
+local enemyHRP=target.Parent:FindFirstChild("HumanoidRootPart")
+if not enemyHRP then return end
+
+local pos=enemyHRP.CFrame*CFrame.new(0,-Settings.UnderDistance,Settings.BehindDistance)
+
+hrp.CFrame=CFrame.new(pos.Position,enemyHRP.Position)
+
+end)
+
+-------------------------------------------------
+-- AIM LOOP (PREDICTIVE VERSION)
+-------------------------------------------------
+
+task.spawn(function()
+
+while task.wait(0.05) do
+
+if not Settings.Aim then continue end
+
+local f=fighter.LocalFighter
+if not f then continue end
+
+local i=f.EquippedItem
+if not i or not i.Info then continue end
+
+if (i:Get("Ammo") or 0)<=0 then continue end
+
+if Settings.RapidFire then
+
+for _,d in pairs(Items) do
+
+if typeof(d)=="table" and d.ShootCooldown then
+d.ShootCooldown=0.05
+end
+
+end
+
+end
+
+local t=getTarget()
+if not t then continue end
+
+if Settings.VisibilityCheck and not visible(t) then continue end
+
+camera.CFrame=CFrame.new(camera.CFrame.Position,t.Position)
+
+local oid=i:Get("ObjectID")
+local se=enums:ToEnum("StartShooting")
+
+if oid and se then
+
+rs.Remotes.Replication.Fighter.UseItem:FireServer(
+oid,
+se,
+buildData(camera.CFrame.Position,t),
+nil
+)
+
+end
+
+end
+
+end)
+
+-------------------------------------------------
+-- RAGEBOT LOOP
+-- Fires at the nearest valid target on its own
+-- interval. Inherits Visibility Check and Rapid Fire
+-- from the Aim section so settings stay consistent.
+-------------------------------------------------
+
+task.spawn(function()
+
+while task.wait(Settings.RagebotInterval) do
+
+if not Settings.Ragebot then continue end
+
+local f=fighter.LocalFighter
+if not f then continue end
+
+local i=f.EquippedItem
+if not i or not i.Info then continue end
+
+if (i:Get("Ammo") or 0)<=0 then continue end
+
+-- inherit Rapid Fire cooldown patch from Aim section
+if Settings.RapidFire then
+for _,d in pairs(Items) do
+if typeof(d)=="table" and d.ShootCooldown then
+d.ShootCooldown=0.05
+end
+end
+end
+
+local t=getTarget()
+if not t then continue end
+
+-- inherit Visibility Check from Aim section
+if Settings.VisibilityCheck and not visible(t) then continue end
+
+camera.CFrame=CFrame.new(camera.CFrame.Position,t.Position)
+
+local oid=i:Get("ObjectID")
+local se=enums:ToEnum("StartShooting")
+
+if oid and se then
+
+-- FAKE POSITION: snap HRP underground before firing so the server
+-- registers us at a desync'd location, then restore instantly.
+-- Other players see a ghost position; shots still connect normally.
+local char=lplr.Character
+local hrp=char and char:FindFirstChild("HumanoidRootPart")
+local realCFrame=hrp and hrp.CFrame
+
+if Settings.FakePos and hrp then
+hrp.CFrame=CFrame.new(
+hrp.Position.X,
+hrp.Position.Y-Settings.FakePosOffset,
+hrp.Position.Z
+)
+end
+
+rs.Remotes.Replication.Fighter.UseItem:FireServer(
+oid,
+se,
+buildData(camera.CFrame.Position,t),
+nil
+)
+
+if Settings.FakePos and hrp and realCFrame then
+hrp.CFrame=realCFrame
+end
+
+end
+
+end
+
+end)
+
+-------------------------------------------------
+-- UNDERGROUND PERSISTENT LOOP
+-- Keeps HRP at Y - offset every Heartbeat so the
+-- server always sees you underground. Restores
+-- instantly when toggled off.
+-------------------------------------------------
+
+local ugSaved=nil
+
+RunService.Heartbeat:Connect(function()
+
+if not Settings.Underground then
+
+if ugSaved then
+local char=lplr.Character
+if char then
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if hrp then hrp.CFrame=ugSaved end
+end
+ugSaved=nil
+end
+
+return
+end
+
+local char=lplr.Character
+if not char then return end
+
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if not hrp then return end
+
+if not ugSaved then ugSaved=hrp.CFrame end
+
+hrp.CFrame=CFrame.new(
+hrp.CFrame.X,
+ugSaved.Y-Settings.UndergroundOffset,
+hrp.CFrame.Z
+)
+
+end)
+
+-------------------------------------------------
+-- ANTI-AIM LOOP (UE STYLE)
+-- Spin:   continuous yaw rotation every RenderStepped
+-- Jitter: alternates between +180 and -180 yaw each frame
+-- Static: locks to a fixed 180° flip (back to enemy)
+-- Runs on RenderStepped so the desync happens before
+-- the engine replicates position to other clients.
+-------------------------------------------------
+
+local aaFlip=1
+
+RunService.RenderStepped:Connect(function()
+
+if not Settings.AntiAim then return end
+
+local char=lplr.Character
+if not char then return end
+
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if not hrp then return end
+
+local mode=Settings.AntiAimMode
+
+if mode=="Spin" then
+
+hrp.CFrame=hrp.CFrame*CFrame.Angles(0,math.rad(Settings.AntiAimSpeed),0)
+
+elseif mode=="Jitter" then
+
+aaFlip=aaFlip*-1
+hrp.CFrame=hrp.CFrame*CFrame.Angles(
+math.rad(aaFlip*Settings.AntiAimSpeed),
+math.rad(aaFlip*180),
+math.rad(aaFlip*Settings.AntiAimSpeed)
+)
+
+elseif mode=="Static" then
+
+hrp.CFrame=CFrame.new(hrp.Position)
+*CFrame.Angles(0,math.rad(180),math.rad(Settings.AntiAimSpeed))
+
+end
+
+end)
+
+-------------------------------------------------
+-- VOID SPAM LOOP
+-- Rapidly teleports the player into the void
+-- (Y = -9999) each Heartbeat while enabled.
+-- Disable to return to normal position.
+-------------------------------------------------
+
+local savedCFrame=nil
+
+RunService.Heartbeat:Connect(function()
+
+if not Settings.VoidSpam then
+
+if savedCFrame then
+local char=lplr.Character
+if char then
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if hrp then
+hrp.CFrame=savedCFrame
+end
+end
+savedCFrame=nil
+end
+
+return
+end
+
+local char=lplr.Character
+if not char then return end
+
+local hrp=char:FindFirstChild("HumanoidRootPart")
+if not hrp then return end
+
+if not savedCFrame then
+savedCFrame=hrp.CFrame
+end
+
+hrp.CFrame=CFrame.new(hrp.Position.X,-9999,hrp.Position.Z)
+
+end)
+
+-------------------------------------------------
+-- HIDE CHARACTER LOOP
+-- Flickers LocalTransparencyModifier on all
+-- character parts at the configured interval.
+-------------------------------------------------
+
+task.spawn(function()
+
+local hidden=false
+
+while task.wait(Settings.HideInterval) do
+
+if not Settings.HideChar then
+hidden=false
+continue
+end
+
+hidden=not hidden
+
+local char=lplr.Character
+if not char then continue end
+
+for _,part in ipairs(char:GetDescendants()) do
+
+if part:IsA("BasePart") or part:IsA("Decal") then
+part.LocalTransparencyModifier=hidden and 1 or 0
+end
+
+end
+
+end
+
+end)
+
+-------------------------------------------------
+-- CONTROLS TAB
+-------------------------------------------------
+
+local function SetControl(controlType)
+
+local FighterRemote=rs.Remotes.Replication.Fighter.SetControls
+if not FighterRemote then return end
+
+FighterRemote:FireServer(controlType)
+
+Rayfield:Notify({
+
+Title="Controls Changed",
+Content="Switched to "..controlType,
+Duration=3
+
+})
+
+end
+
+ControlsTab:CreateDropdown({
+
+Name="Select Control Type",
+
+Options={"Mobile","PC","Controller","VR"},
+
+CurrentOption={"PC"},
+
+Callback=function(option)
+
+local map={
+
+Mobile="Touch",
+PC="MouseKeyboard",
+Controller="Gamepad",
+VR="VR"
+
+}
+
+SetControl(map[option[1]])
+
+end
+
+})
+
+-------------------------------------------------
+-- INFO TAB
+-------------------------------------------------
+
+InfoTab:CreateParagraph({
+
+Title="Asteroid Hub ☄️",
+
+Content=[[
+Developer: rblxrivalsscript
+Controller: asteroidhubOwner
+
+Recommended setup:
+
+Enable Aim
+Enable Rapid Fire
+Enable Auto Kill Combo
+]]
+
+})
+
+InfoTab:CreateParagraph({
+
+Title="Script Log",
+
+Content=[[
+Version v1.4
+
+Added ragebot + attack speed slider
+Added void spam
+Added hide character + hide speed slider
+Fixed predictive aim (AssemblyLinearVelocity)
+Fixed visibility check nil crash
+Fixed orbit early-out
+Added FOV slider
+]]
+
+})
+
+InfoTab:CreateButton({
+
+Name="Join Support Discord",
+
+Callback=function()
+
+setclipboard("https://discord.gg/RMZPVTzZKT")
+
+Rayfield:Notify({
+
+Title="Discord Copied",
+Content="Invite copied to clipboard",
+Duration=4
+
+})
+
+end
+
+})
+
+Rayfield:Notify({
+
+Title="Asteroid Hub ☄️",
+Content="Loaded Successfully",
+Duration=5
+
+})
